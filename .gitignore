@@ -1,0 +1,21 @@
+# Backend
+backend/.env
+backend/__pycache__/
+backend/**/__pycache__/
+backend/*.pyc
+backend/.venv/
+backend/venv/
+backend/whisper-models/
+backend/kokoro-v0_19.onnx
+backend/voices.bin
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+
+# Root
+.env
+*.log
+.DS_Store
+Thumbs.db
