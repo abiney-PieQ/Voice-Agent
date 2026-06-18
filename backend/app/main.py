@@ -41,18 +41,14 @@ async def lifespan(app: FastAPI):
         logger.info("Menu seeded successfully.")
 
     # ── Preload ML models ─────────────────────────────────────────────────────
-    # Load Whisper and Kokoro in thread-pool executors so model weight loading
-    # (which can take 3-10 seconds) happens at startup, not on the first request.
+    # Only Whisper needs local model weight preloading.
+    # TTS is now handled by OpenAI cloud API — no startup loading required.
     from app.services.whisper.stt_service import get_whisper_model
-    from app.services.kokoro.tts_service import get_kokoro_model
 
-    logger.info("Preloading ML models (Whisper + Kokoro)...")
+    logger.info("Preloading Whisper STT model...")
     loop = asyncio.get_event_loop()
-    await asyncio.gather(
-        loop.run_in_executor(None, get_whisper_model),
-        loop.run_in_executor(None, get_kokoro_model),
-    )
-    logger.info("ML models ready.")
+    await loop.run_in_executor(None, get_whisper_model)
+    logger.info("Whisper STT model ready.")
 
     yield
 

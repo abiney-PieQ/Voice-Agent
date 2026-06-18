@@ -2,12 +2,12 @@ import asyncio
 import io
 import logging
 import re
+import struct
+import wave
 from typing import Optional
 
-import numpy as np
-import soundfile as sf
-
 from app.core.config import get_settings
+from app.services.openai.client import get_openai_client
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -94,7 +94,7 @@ def sanitize_for_tts(text: str) -> str:
       6. Collapse repeated punctuation
       7. Collapse whitespace
 
-    Returns clean text ready for Kokoro TTS synthesis.
+    Returns clean text ready for OpenAI TTS synthesis.
     """
     # 0. Convert dash-price pattern: "Chicken Biryani - ₹299" → "Chicken Biryani for 299 rupees"
     text = _DASH_PRICE_RE.sub(lambda m: f"{m.group(1).strip()} for {m.group(2)} rupees", text)
@@ -130,85 +130,60 @@ def sanitize_for_tts(text: str) -> str:
     return text
 
 
-_kokoro_model = None
-
-
-def get_kokoro_model():
-    """Load and cache the Kokoro ONNX TTS model (called once at startup)."""
-    global _kokoro_model
-    if _kokoro_model is None:
-        try:
-            from kokoro_onnx import Kokoro
-            logger.info("Loading Kokoro ONNX TTS model...")
-            _kokoro_model = Kokoro("kokoro-v0_19.onnx", "voices.bin")
-            logger.info("Kokoro TTS model loaded")
-        except Exception as e:
-            logger.error(f"Failed to load Kokoro model: {e}")
-            _kokoro_model = None
-    return _kokoro_model
-
-
 async def synthesize_speech(
     text: str,
     voice: Optional[str] = None,
-    speed: float = 0.92,
+    speed: float = 1.0,
 ) -> bytes:
     """
-    Convert text to speech using Kokoro ONNX (non-blocking).
+    Convert text to speech using OpenAI gpt-4o-mini-tts (non-blocking).
 
-    Voice: af_heart — warm, expressive, natural-sounding female voice.
-    Speed: 0.92 — slightly slower than default for warmer, more natural delivery
-           with proper emphasis. Avoids the robotic rush of 1.0x speed.
+    Voice: nova — warm, expressive, natural-sounding voice.
+    Speed: unused (OpenAI TTS does not expose a speed parameter; kept for
+           API compatibility with the existing /voice/synthesize endpoint).
 
     Text is sanitised before synthesis to strip markdown, emoji, currency
     symbols (replaced with spoken equivalents), and other formatting that
     should never be spoken aloud.
 
-    Kokoro ONNX inference is CPU-bound. Running it in a thread-pool executor
-    prevents blocking the asyncio event loop for all other concurrent requests.
     Returns WAV audio bytes, or a short silence on failure.
     """
-    # Sanitise before passing to the TTS model
     clean_text = sanitize_for_tts(text)
     if not clean_text.strip():
         return _generate_silence()
 
-    # Use af_heart for warm, natural, emphasising delivery
-    voice = voice or settings.kokoro_voice
-    model = get_kokoro_model()
+    selected_voice = voice or settings.openai_tts_voice
+    model = settings.openai_tts_model
 
-    if model is None:
-        logger.warning("Kokoro model not available, returning silence")
-        return _generate_silence()
-
-    logger.debug(f"TTS synthesis | voice={voice} speed={speed} | text={clean_text[:80]!r}")
+    logger.debug(
+        "TTS synthesis | model=%s voice=%s | text=%r",
+        model, selected_voice, clean_text[:80],
+    )
 
     try:
-        def _do_synthesize():
-            """Synchronous TTS inference — runs inside the thread executor."""
-            return model.create(
-                clean_text,
-                voice=voice,
-                speed=speed,
-                lang=settings.kokoro_lang,
-            )
-
-        loop = asyncio.get_running_loop()
-        samples, sample_rate = await loop.run_in_executor(None, _do_synthesize)
-
-        buf = io.BytesIO()
-        sf.write(buf, samples, sample_rate, format="WAV")
-        buf.seek(0)
-        return buf.read()
+        client = get_openai_client()
+        response = await client.audio.speech.create(
+            model=model,
+            voice=selected_voice,
+            input=clean_text,
+            response_format="wav",
+            speed=speed,
+        )
+        # response.content holds the full WAV bytes
+        return response.content
     except Exception as e:
-        logger.error(f"Kokoro TTS error: {e}")
+        logger.error("OpenAI TTS error: %s", e)
         return _generate_silence()
 
 
-def _generate_silence(duration_seconds: float = 0.5, sample_rate: int = 22050) -> bytes:
-    """Generate a short silence WAV as a fallback."""
-    silence = np.zeros(int(duration_seconds * sample_rate), dtype=np.float32)
+def _generate_silence(duration_seconds: float = 0.5, sample_rate: int = 24000) -> bytes:
+    """Generate a short silence WAV as a fallback (uses stdlib only)."""
+    num_frames = int(duration_seconds * sample_rate)
     buf = io.BytesIO()
-    sf.write(buf, silence, sample_rate, format="WAV")
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)           # 16-bit PCM
+        w.setframerate(sample_rate)
+        w.writeframes(b"\x00\x00" * num_frames)
     buf.seek(0)
     return buf.read()

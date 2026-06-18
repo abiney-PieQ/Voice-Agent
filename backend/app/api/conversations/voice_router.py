@@ -1,13 +1,15 @@
-import io
 import logging
+from typing import Optional
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import Response
 
+from app.core.config import get_settings
 from app.services.kokoro.tts_service import synthesize_speech
 from app.services.whisper.stt_service import transcribe_audio
 
 logger = logging.getLogger(__name__)
+settings = get_settings()
 
 router = APIRouter(prefix="/voice", tags=["voice"])
 
@@ -31,17 +33,18 @@ async def transcribe(
 @router.post("/synthesize", summary="Convert text to speech")
 async def synthesize(
     text: str,
-    voice: str = "af_heart",
-    speed: float = 1.0,
+    voice: Optional[str] = None,
+    speed: Optional[float] = None,
 ):
     """
-    Convert text to WAV audio using Kokoro ONNX TTS.
+    Convert text to WAV audio using OpenAI gpt-4o-mini-tts.
     Returns audio/wav binary stream.
     """
     if not text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty")
 
-    audio_bytes = await synthesize_speech(text, voice=voice, speed=speed)
+    selected_speed = speed if speed is not None else settings.openai_tts_speed
+    audio_bytes = await synthesize_speech(text, voice=voice, speed=selected_speed)
     return Response(
         content=audio_bytes,
         media_type="audio/wav",

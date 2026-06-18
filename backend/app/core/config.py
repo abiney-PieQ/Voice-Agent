@@ -32,9 +32,10 @@ class Settings(BaseSettings):
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
 
-    # Kokoro TTS
-    kokoro_voice: str = "af_heart"
-    kokoro_lang: str = "en-us"
+    # OpenAI TTS
+    openai_tts_model: str = "gpt-4o-mini-tts"
+    openai_tts_voice: str = "sage"
+    openai_tts_speed: float = 1.4
 
     @property
     def cors_origins_list(self) -> list[str]:
